@@ -43,6 +43,23 @@ forge build
 forge test
 ```
 
+### End-to-end test
+
+`test/E2E.t.sol` plays one story from start to finish: two users deposit, the
+price moves, the manager switches AAPL -> TSLA -> NVDA -> USDC -> AAPL, a
+stale price blocks trading, and both users redeem. `-vv` prints each step.
+
+```sh
+# on a fresh deploy made by script/Deploy.s.sol
+forge test --match-contract E2E -vv
+
+# against the contracts already deployed on Base Sepolia
+forge test --match-contract E2E -vv --fork-url https://sepolia.base.org
+```
+
+The second command runs on a fork: it reads the live contracts (addresses come
+from `broadcast/`) but sends nothing to the chain and needs no wallet.
+
 ### Local chain
 
 ```sh

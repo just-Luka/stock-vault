@@ -26,7 +26,9 @@ money, and nothing here should move it in that direction without being asked.
 
 ```sh
 forge build
-forge test          # 20 tests in test/StockVault.t.sol
+forge test          # unit tests (test/StockVault.t.sol) and the end-to-end test
+forge test --match-contract E2E -vv --fork-url https://sepolia.base.org
+                    # the same end-to-end story against the live deployment (fork, read-only)
 forge fmt
 ```
 
@@ -39,6 +41,10 @@ password, so prepare the command and let them run it.
   ERC-4626 and ownership. Dependencies are git submodules under `lib/`.
 - Mocks live in `src/mocks/`, interfaces in `src/interfaces/`.
 - USDC has 6 decimals, stock tokens 18, price feeds 8.
+- `test/E2E.t.sol` finds the live contracts by their position in
+  `broadcast/Deploy.s.sol/<chain id>/run-latest.json`. If the order of
+  transactions in `script/Deploy.s.sol` changes, update the indexes in its
+  `setUp()`.
 - `broadcast/` is committed for testnets; local (31337) and dry runs are
   ignored.
 - Commits are small and logical, with short plain messages saying what was
