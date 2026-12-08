@@ -68,32 +68,31 @@ forge script script/Deploy.s.sol --rpc-url base_sepolia --account testnet-deploy
 
 Deployed contracts can be viewed at https://sepolia.basescan.org.
 
-#### Current deployment (Base Sepolia, 2 December 2026)
+#### Current deployment (Base Sepolia, 8 December 2026)
 
 The vault's token is **Lipa Coin (`LIPA`)**, 18 decimals.
 
 | Contract | Address |
 |---|---|
-| Lipa Coin vault (`StockVault`) | `0xd2378bFc26A76f2De1A02933D5D48CaA8cfF29F7` |
-| Mock USDC | `0x01A0E23917667Db33a3540DC2A5397F88d6Be130` |
-| Mock exchange | `0x32F164f28c8e237D7B7e8d4813934d63486300e1` |
-| mAAPL | `0x537289DA4b0914C64955B9621ED13703a8D000aB` |
-| mAAPL price feed | `0xfA9656bB739Dbb898ADBD1B879F70175f0912209` |
-| mTSLA | `0xF828013a1Eb2F9c05BDd9D4D480F31a25De7118a` |
-| mTSLA price feed | `0x459447e099CeEfBD5505c2C90476b0Baad9e1B27` |
-| mNVDA | `0xEB44dd4e6f7B26fa7C5ee155eBf8e156C87c23Cb` |
-| mNVDA price feed | `0x6cd4CCC0792BcC82e6dbA0DCa1a4eA99600CC0B7` |
+| Lipa Coin vault (`StockVault`) | `0x1565287cBcb2fdcf55B3Ee91B8c509a3B4BB5F50` |
+| Mock USDC | `0x967F76875A2f52837Bf514633ddA6Cbd2E4b9353` |
+| Mock exchange | `0x63a09e32dC10aBe1Ed15BD2F9c933aA91604E23a` |
+| mAAPL | `0xBa0C44028fc238A9caB2bd88a414C2267659Df4e` |
+| mAAPL price feed | `0x2Afe5f810ACbF55c71A5875799FD0A31dCD39F95` |
+| mTSLA | `0xA464a0a931b65732F15E0471AC8F12334908f357` |
+| mTSLA price feed | `0x0E5f2C9c0F5aa279dd8d559c061b313bF14EAB2C` |
+| mNVDA | `0x642eE60Cbb416f677Beb037292eA7dC2BDd82C7d` |
+| mNVDA price feed | `0xf8DACF13dD655EBFfFAC8725Da8c2F799308f0Bd` |
 
-- Manager (owner of the vault, feeds and exchange): `0x9A5934cCA7C2118D8752754dBC0AC3C3B829b8F9`,
-  a throwaway testnet wallet in the Foundry keystore as `lipa-testnet-deployer`.
+- Manager (owner of the vault, feeds and exchange): `0x0bd3D2BD5be01220891732DAff6d243018F6EAF6`,
+  a throwaway testnet wallet kept in the Foundry keystore.
 - The vault's source is verified on Blockscout, where its values can be read
   in a browser:
-  https://base-sepolia.blockscout.com/address/0xd2378bFc26A76f2De1A02933D5D48CaA8cfF29F7?tab=read_contract
+  https://base-sepolia.blockscout.com/address/0x1565287cBcb2fdcf55B3Ee91B8c509a3B4BB5F50?tab=read_contract
 - The mock feeds go stale after `maxPriceAge` (1 day). Call `setPrice()` on a
   feed from the manager wallet to refresh it before depositing, redeeming or
   switching.
-- A full deploy cost about 0.00034 test ETH, most of it Base's fee for posting
-  data to Ethereum.
+- A full deploy cost about 0.00005 test ETH.
 
 ### Ethereum Sepolia
 
