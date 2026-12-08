@@ -12,19 +12,27 @@ import {MockStockExchange} from "../src/mocks/MockStockExchange.sol";
 ///         price feeds, the mock exchange and the vault (starting in AAPL).
 ///         The broadcasting account becomes the manager.
 contract Deploy is Script {
+    // Filled in by run(), so tests can deploy with this script and read the result.
+    MockERC20 public usdc;
+    MockStockExchange public exchange;
+    StockVault public vault;
+    address public aapl;
+    address public tsla;
+    address public nvda;
+
     function run() external {
         vm.startBroadcast();
         (, address deployer,) = vm.readCallers();
 
-        MockERC20 usdc = new MockERC20("Mock USDC", "mUSDC", 6, 100_000e6);
-        MockStockExchange exchange = new MockStockExchange(usdc);
+        usdc = new MockERC20("Mock USDC", "mUSDC", 6, 100_000e6);
+        exchange = new MockStockExchange(usdc);
         usdc.setMinter(address(exchange), true);
 
-        StockVault vault = new StockVault(IERC20(address(usdc)), exchange, deployer);
+        vault = new StockVault(IERC20(address(usdc)), exchange, deployer);
 
-        address aapl = _addStock(exchange, vault, "Mock Apple", "mAAPL", 250e8);
-        address tsla = _addStock(exchange, vault, "Mock Tesla", "mTSLA", 400e8);
-        address nvda = _addStock(exchange, vault, "Mock Nvidia", "mNVDA", 150e8);
+        aapl = _addStock("Mock Apple", "mAAPL", 250e8);
+        tsla = _addStock("Mock Tesla", "mTSLA", 400e8);
+        nvda = _addStock("Mock Nvidia", "mNVDA", 150e8);
 
         vault.switchStock(aapl);
         vm.stopBroadcast();
@@ -37,13 +45,7 @@ contract Deploy is Script {
         console.log("mNVDA    ", nvda, address(vault.feedOf(nvda)));
     }
 
-    function _addStock(
-        MockStockExchange exchange,
-        StockVault vault,
-        string memory name,
-        string memory symbol,
-        int256 price
-    ) private returns (address) {
+    function _addStock(string memory name, string memory symbol, int256 price) private returns (address) {
         MockERC20 stock = new MockERC20(name, symbol, 18, 0);
         MockPriceFeed feed = new MockPriceFeed(string.concat(symbol, " / USD"), price);
         stock.setMinter(address(exchange), true);
