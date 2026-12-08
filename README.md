@@ -60,6 +60,19 @@ forge test --match-contract E2E -vv --fork-url https://sepolia.base.org
 The second command runs on a fork: it reads the live contracts (addresses come
 from `broadcast/`) but sends nothing to the chain and needs no wallet.
 
+To run the story with real transactions on the testnet, use the manager
+wallet (it also owns the mock feeds):
+
+```sh
+forge script script/E2E.s.sol --rpc-url https://sepolia.base.org \
+  --account <keystore name> --broadcast
+```
+
+It deposits 1,000 mUSDC, moves prices, switches AAPL -> TSLA -> NVDA -> USDC ->
+AAPL and redeems. Every step is checked in a simulation first, and nothing is
+sent if a check fails. It ends with prices back at their deploy values and the
+pool in mAAPL. The transactions show up on the vault's Blockscout page.
+
 ### Local chain
 
 ```sh
