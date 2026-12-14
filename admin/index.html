@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Stock vault admin</title>
+<style>
+  :root {
+    --bg: #f5f4ef;
+    --surface: #ffffff;
+    --sunken: #efeee8;
+    --ink: #17181a;
+    --muted: #666a70;
+    --line: #dfddd4;
+    --primary: #17181a;
+    --on-primary: #ffffff;
+    --good: #116149;
+    --good-bg: #dff3ea;
+    --warn: #8a4b00;
+    --warn-bg: #fdebc8;
+    --bad: #a1241a;
+    --bad-bg: #fbe1dd;
+    --info-bg: #e6e9f5;
+    --info: #2c3a8c;
+    --focus: #3b5bdb;
+    --radius: 10px;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101113;
+      --surface: #18191c;
+      --sunken: #101113;
+      --ink: #ededee;
+      --muted: #9a9ea6;
+      --line: #2b2d32;
+      --primary: #ededee;
+      --on-primary: #101113;
+      --good: #6fd6ad;
+      --good-bg: #12322a;
+      --warn: #f2c46d;
+      --warn-bg: #3a2c0d;
+      --bad: #ff9d92;
+      --bad-bg: #3d1915;
+      --info-bg: #1b2140;
+      --info: #aab6ff;
+      --focus: #8da2ff;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  h1, h2, h3, p { margin: 0; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+
+  /* ---- top bar ---- */
+  .top { border-bottom: 1px solid var(--line); background: var(--surface); }
+  .top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding-top: 14px; padding-bottom: 14px; }
+  .brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; min-width: 0; }
+  .brand h1 { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill {
+    display: inline-block; padding: 1px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+    background: var(--sunken); color: var(--muted); border: 1px solid var(--line); white-space: nowrap;
+  }
+  .pill.good { background: var(--good-bg); color: var(--good); border-color: transparent; }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+  .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  .conn label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  select, input[type="text"] {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; min-height: 34px;
+  }
+  select { max-width: 240px; }
+
+  /* ---- buttons ---- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 34px; padding: 6px 12px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--surface); cursor: pointer; white-space: nowrap;
+    font-weight: 550; font-size: 14px;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--muted); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .btn.primary:hover:not(:disabled) { opacity: 0.88; }
+  .btn.quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 6px 8px; }
+  .btn.quiet:hover:not(:disabled) { color: var(--ink); border-color: var(--line); }
+  .btn.small { min-height: 28px; padding: 3px 9px; font-size: 13px; }
+
+  /* ---- layout ---- */
+  main.wrap { padding-top: 20px; padding-bottom: 60px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .card > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px 0; }
+  .card h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .card .body { padding: 12px 18px 16px; }
+  .two { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 760px) { .two { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ---- notices ---- */
+  #notices { display: grid; gap: 10px; }
+  #notices:empty { display: none; }
+  .notice {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+    padding: 10px 14px; border-radius: var(--radius); background: var(--info-bg); color: var(--info); font-size: 14px;
+  }
+  .notice p { flex: 1 1 320px; }
+  .notice.warn { background: var(--warn-bg); color: var(--warn); }
+  .notice.bad { background: var(--bad-bg); color: var(--bad); }
+  .notice .btn { color: var(--ink); }
+
+  /* ---- headline numbers ---- */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .stat { padding: 16px 18px; border-left: 1px solid var(--line); min-width: 0; }
+  .stat:first-child { border-left: 0; }
+  .stat dt { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .stat dd { margin: 4px 0 0; }
+  .stat .big { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; overflow-wrap: anywhere; }
+  .stat .sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  dl { margin: 0; }
+  @media (max-width: 760px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat:nth-child(odd) { border-left: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  }
+
+  /* ---- holdings table ---- */
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 11px 18px; vertical-align: middle; }
+  thead th { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); padding-top: 10px; padding-bottom: 8px; white-space: nowrap; }
+  tbody tr { border-top: 1px solid var(--line); }
+  tbody tr.current { background: color-mix(in srgb, var(--good-bg) 45%, transparent); }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  td.when { white-space: nowrap; }
+  td .asset strong { overflow-wrap: anywhere; }
+  td.actions { text-align: right; white-space: nowrap; }
+  td.actions .btn { margin-left: 6px; }
+  .asset { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .asset strong { font-weight: 650; font-size: 16px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .empty { padding: 22px 18px; color: var(--muted); }
+
+  /* ---- key/value rows ---- */
+  .rows { display: grid; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); min-height: 46px; }
+  .row:first-child { border-top: 0; }
+  .row .k { flex: 0 0 130px; color: var(--muted); font-size: 14px; }
+  .row .v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .addr { font-family: var(--mono); font-size: 13px; }
+  a { color: inherit; text-underline-offset: 2px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+  /* ---- activity ---- */
+  .log { list-style: none; margin: 0; padding: 0; }
+  .log li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .log li:first-child { border-top: 0; }
+  .log .what { flex: 1 1 220px; }
+  .log .why { flex-basis: 100%; color: var(--bad); font-size: 13px; }
+
+  /* ---- connection settings ---- */
+  details.card > summary { padding: 14px 18px; cursor: pointer; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  details.card[open] > summary { padding-bottom: 4px; }
+  .field { display: grid; gap: 4px; margin-top: 12px; }
+  .field > span { font-size: 13px; font-weight: 550; }
+  .field input { width: 100%; font-family: var(--mono); font-size: 13px; }
+  .field .hint { font-size: 12.5px; color: var(--muted); }
+  .field .with-suffix { display: flex; align-items: center; gap: 8px; }
+  .field .with-suffix input { flex: 1; min-width: 0; }
+
+  /* ---- action dialog ---- */
+  dialog {
+    width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; overflow: auto;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  }
+  dialog::backdrop { background: rgba(10, 10, 12, 0.5); }
+  dialog form { padding: 20px 22px 18px; display: grid; gap: 14px; }
+  dialog h3 { font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+  #action-body p + p { margin-top: 6px; }
+  #action-body .caution { color: var(--warn); }
+  #action-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  #action-steps li { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; display: grid; gap: 6px; }
+  .step-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .step-head .label { font-weight: 550; }
+  .step-head .label.aside { font-weight: 400; font-size: 13px; color: var(--muted); }
+  .cmd { display: flex; align-items: flex-start; gap: 8px; }
+  .cmd code {
+    flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+    background: var(--sunken); border-radius: 6px; padding: 7px 9px; overflow-wrap: anywhere; user-select: all;
+  }
+  #action-check { font-size: 14px; min-height: 21px; }
+  #action-check.good { color: var(--good); }
+  #action-check.bad { color: var(--bad); }
+  dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+  .foot { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="wrap">
+    <div class="brand">
+      <h1 id="fund-name">Stock vault admin</h1>
+      <span class="pill">Testnet</span>
+    </div>
+    <div class="conn">
+      <label>Network <select id="network"></select></label>
+      <label>Sign with <select id="signer"></select></label>
+      <button class="btn" id="connect" type="button" hidden>Connect wallet</button>
+      <button class="btn quiet" id="refresh" type="button" title="Read the chain again">Refresh</button>
+    </div>
+  </div>
+</div>
+
+<main class="wrap">
+  <div id="notices" aria-live="polite"></div>
+
+  <section class="card" aria-label="Fund">
+    <dl class="stats" id="stats">
+      <div class="stat"><dt>Share price</dt><dd><div class="big" id="stat-price">–</div><div class="sub" id="stat-price-sub">&nbsp;</div></dd></div>
+      <div class="stat"><dt>Pool value</dt><dd><div class="big" id="stat-assets">–</div><div class="sub" id="stat-assets-sub">&nbsp;</div></dd></div>
+      <div class="stat"><dt>Shares issued</dt><dd><div class="big" id="stat-supply">–</div><div class="sub" id="stat-supply-sub">&nbsp;</div></dd></div>
+      <div class="stat"><dt>Pool sits in</dt><dd><div class="big" id="stat-holding">–</div><div class="sub" id="stat-holding-sub">&nbsp;</div></dd></div>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="h-stocks">
+    <header>
+      <h2 id="h-stocks">Stocks</h2>
+      <button class="btn small" id="allow-stock" type="button">Allow a stock</button>
+    </header>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Asset</th>
+            <th scope="col" class="num">Price</th>
+            <th scope="col">Price set</th>
+            <th scope="col" class="num">Pool holds</th>
+            <th scope="col"><span class="muted" hidden>Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="stocks"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="two">
+    <section class="card" aria-labelledby="h-rules">
+      <header><h2 id="h-rules">Rules</h2></header>
+      <div class="body"><div class="rows" id="rules"></div></div>
+    </section>
+
+    <section class="card" aria-labelledby="h-account">
+      <header><h2 id="h-account">This account</h2></header>
+      <div class="body">
+        <div class="rows" id="account"></div>
+        <div class="buttons">
+          <button class="btn" id="faucet" type="button">Get test USDC</button>
+          <button class="btn" id="deposit" type="button">Deposit</button>
+          <button class="btn" id="redeem" type="button">Redeem</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="h-activity">
+    <header><h2 id="h-activity">Activity in this tab</h2></header>
+    <div class="body"><ul class="log" id="activity"></ul></div>
+  </section>
+
+  <details class="card" id="connection">
+    <summary>Connection</summary>
+    <div class="body">
+      <label class="field"><span>RPC URL</span>
+        <input type="text" id="set-rpc" spellcheck="false" autocomplete="off">
+        <span class="hint">Used for reading. Leave empty for the default.</span>
+      </label>
+      <label class="field"><span>Vault address</span>
+        <input type="text" id="set-vault" spellcheck="false" autocomplete="off">
+        <span class="hint" id="set-vault-hint">Leave empty to use the deployment recorded in the repository.</span>
+      </label>
+      <label class="field"><span>Foundry keystore account</span>
+        <input type="text" id="set-keystore" spellcheck="false" autocomplete="off">
+        <span class="hint">Only the name, as in <code>cast wallet list</code>. It is put into the cast commands this page prints.</span>
+      </label>
+      <label class="field"><span>Watch address</span>
+        <input type="text" id="set-watch" spellcheck="false" autocomplete="off">
+        <span class="hint">Whose balances to show when no signer is selected. Leave empty for the manager.</span>
+      </label>
+      <div class="buttons">
+        <button class="btn" id="set-save" type="button">Save</button>
+        <span class="hint" id="set-status" role="status"></span>
+      </div>
+    </div>
+  </details>
+
+  <p class="foot"><span id="foot-chain">&nbsp;</span><span>Prototype. Testnets and local chains only.</span></p>
+</main>
+
+<dialog id="action" aria-labelledby="action-title">
+  <form method="dialog">
+    <h3 id="action-title"></h3>
+    <div id="action-body"></div>
+    <div id="action-fields"></div>
+    <ol id="action-steps"></ol>
+    <p id="action-check" role="status"></p>
+    <footer>
+      <button class="btn" id="action-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="action-send" type="button">Send</button>
+    </footer>
+  </form>
+</dialog>
+
+<script src="chain.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
