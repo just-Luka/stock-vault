@@ -187,11 +187,18 @@
     return n >= 1n << 255n ? n - (1n << 256n) : n;
   }
 
+  const MAX_STRING_BYTES = 256;
+
+  /** An ABI string. Refuses a reply whose declared length does not fit its data, and cuts very long ones. */
   function decodeString(hex) {
     const w = words(hex);
-    const offset = Number(BigInt('0x' + w[0])) / 32;
-    const length = Number(BigInt('0x' + w[offset]));
-    const data = w.slice(offset + 1).join('').slice(0, length * 2);
+    const offset = BigInt('0x' + w[0]);
+    if (offset % 32n !== 0n || offset / 32n >= BigInt(w.length)) throw new Error('Unexpected reply from the chain');
+    const start = Number(offset / 32n);
+    const declared = BigInt('0x' + w[start]);
+    const data = w.slice(start + 1).join('');
+    if (declared * 2n > BigInt(data.length)) throw new Error('Unexpected reply from the chain');
+    const length = Math.min(Number(declared), MAX_STRING_BYTES);
     const bytes = new Uint8Array(length);
     for (let i = 0; i < length; i++) bytes[i] = parseInt(data.slice(i * 2, i * 2 + 2), 16);
     return new TextDecoder().decode(bytes);
@@ -248,9 +255,17 @@
 
   // -------------------------------------------------------------- numbers
 
-  /** "1,234.5" with `decimals` = 6 -> 1234500000n. Throws on bad input. */
+  /**
+   * "1,234.5" with `decimals` = 6 -> 1234500000n. Throws on bad input.
+   * A comma is only taken as a thousands separator in its proper place;
+   * "0,5" is refused instead of being read as 5.
+   */
   function parseUnits(text, decimals) {
-    const clean = String(text).trim().replace(/[,_\s]/g, '');
+    let clean = String(text).trim().replace(/[_\s]/g, '');
+    if (clean.includes(',')) {
+      if (!/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(clean)) throw new Error('Use a dot for decimals');
+      clean = clean.replace(/,/g, '');
+    }
     if (!/^\d*\.?\d*$/.test(clean) || !/\d/.test(clean)) throw new Error('Enter a number');
     const [whole, frac = ''] = clean.split('.');
     if (frac.length > decimals) throw new Error('At most ' + decimals + ' decimal places');
@@ -282,11 +297,11 @@
     return isAddress(address) ? address.slice(0, 6) + '…' + address.slice(-4) : String(address);
   }
 
-  /** 93784 -> "1d 2h". */
+  /** 93784 -> "1d 2h", 90 -> "1m 30s": the two largest units that are not zero. */
   function formatDuration(seconds) {
     let s = Math.max(0, Math.floor(Number(seconds)));
     if (s < 60) return s + 's';
-    const units = [['d', 86400], ['h', 3600], ['m', 60]];
+    const units = [['d', 86400], ['h', 3600], ['m', 60], ['s', 1]];
     const parts = [];
     for (const [label, size] of units) {
       const count = Math.floor(s / size);
@@ -493,6 +508,15 @@
    * @param nameOf optional (address) => label, used to name tokens.
    */
   function explainError(error, nameOf) {
+    try {
+      return explainErrorUnsafe(error, nameOf);
+    } catch (e) {
+      // Revert data that names a known error but is cut short, or anything else unexpected.
+      return 'The transaction would revert.';
+    }
+  }
+
+  function explainErrorUnsafe(error, nameOf) {
     const label = (address) => (nameOf && nameOf(address)) || shortAddress(address);
     const data = findRevertData(error);
     if (data) {
@@ -564,12 +588,18 @@
 
   // ----------------------------------------------------------- deployment
 
+  /** The transactions of a broadcast file, whatever shape the file turns out to have. */
+  function transactionsOf(json) {
+    const list = json && Array.isArray(json.transactions) ? json.transactions : [];
+    return list.filter((t) => t && typeof t === 'object');
+  }
+
   /** Every allowStock(stock, feed) call made on `vault` in a Foundry broadcast file. */
   function parseAllowedStocks(json, vault) {
     const stocks = [];
-    for (const t of (json && json.transactions) || []) {
+    for (const t of transactionsOf(json)) {
       if (t.function !== 'allowStock(address,address)' || !sameAddress(t.contractAddress, vault)) continue;
-      const [token, feed] = t.arguments || [];
+      const [token, feed] = Array.isArray(t.arguments) ? t.arguments : [];
       if (isAddress(token) && isAddress(feed)) stocks.push({ token: token.toLowerCase(), feed: feed.toLowerCase() });
     }
     return stocks;
@@ -577,7 +607,7 @@
 
   /** Reads the vault and its stocks out of the broadcast file of script/Deploy.s.sol. */
   function parseBroadcast(json) {
-    const txs = (json && json.transactions) || [];
+    const txs = transactionsOf(json);
     const created = txs.find((t) => t.transactionType === 'CREATE' && t.contractName === 'StockVault');
     if (!created || !isAddress(created.contractAddress)) return null;
     const vault = created.contractAddress.toLowerCase();
@@ -588,8 +618,8 @@
   function mergeStocks(...lists) {
     const seen = new Map();
     for (const list of lists) {
-      for (const stock of list || []) {
-        if (!stock || !isAddress(stock.token)) continue;
+      for (const stock of Array.isArray(list) ? list : []) {
+        if (!stock || !isAddress(stock.token) || sameAddress(stock.token, ZERO)) continue;
         const token = stock.token.toLowerCase();
         if (!seen.has(token)) seen.set(token, { token, feed: isAddress(stock.feed) ? stock.feed.toLowerCase() : null });
       }
@@ -779,7 +809,9 @@
         sharePrice: v.sharePrice,
         lastKnownAssets,
         lastKnownSharePrice,
-        blocked: v.totalAssets === null,
+        // Blocked when the vault refuses to value itself, or will as soon as the next block is
+        // stamped: on a quiet local chain the last block can be older than the price limit.
+        blocked: v.totalAssets === null || (!!current && current.stale),
         blockedReason: v.totalAssets === null ? a.errors.totalAssets : null,
         idle,
       },
@@ -860,13 +892,27 @@
     return signer.request('eth_sendTransaction', [call]);
   }
 
+  /**
+   * Waits until the transaction is in a block. A failed poll is not a failed
+   * transaction, so polling just goes on. If nothing is known by the deadline
+   * the error has `code: 'UNCONFIRMED'`: sent, outcome not known.
+   */
   async function waitForReceipt(client, hash, options) {
     const { timeoutMs = 120000, intervalMs = 1500 } = options || {};
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const receipt = await client.request('eth_getTransactionReceipt', [hash]);
+      let receipt = null;
+      try {
+        receipt = await client.request('eth_getTransactionReceipt', [hash]);
+      } catch (e) {
+        /* ask again */
+      }
       if (receipt) return { ok: receipt.status === '0x1', receipt };
-      if (Date.now() > deadline) throw new Error('Still waiting for ' + hash + '. Check the explorer.');
+      if (Date.now() > deadline) {
+        const error = new Error('Sent, but not confirmed yet. Check it before sending anything again.');
+        error.code = 'UNCONFIRMED';
+        throw error;
+      }
       await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
   }

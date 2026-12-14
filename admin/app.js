@@ -150,6 +150,7 @@
     walletAccounts: [],
     log: [],
     readSeq: 0,
+    startSeq: 0,
     reads: 0,
   };
 
@@ -171,8 +172,7 @@
   }
 
   /** Where the vault is: saved by hand, else broadcast/ (when served over http), else the built-in addresses. */
-  async function resolveConfig() {
-    const net = state.net;
+  async function resolveConfig(net) {
     const saved = netSettings(net.chainId);
     const recorded = C.parseBroadcast(await readBroadcast('Deploy.s.sol', net.chainId));
     const base = recorded || net.deployment;
@@ -184,17 +184,13 @@
       const key = trackedKey(net.chainId, vault);
       if (added.length) save(key, C.mergeStocks(added, load(key, [])));
     }
-    state.cfg = {
+    return {
       rpcUrl: saved.rpcUrl || net.rpcUrl,
       vault,
       stocks: C.mergeStocks(baseStocks, vault ? load(trackedKey(net.chainId, vault), []) : []),
       watch: saved.watch,
       source: !vault ? null : saved.vault ? 'entered by hand' : recorded ? 'broadcast/' : 'built-in addresses',
     };
-    state.client = C.createClient(state.cfg.rpcUrl);
-    state.snap = null;
-    state.error = null;
-    for (const part of Object.keys(shown)) delete shown[part];
   }
 
   // -------------------------------------------------------------- signers
@@ -661,6 +657,7 @@
     const value = String(text).trim();
     need(value !== '', '');
     need(C.isAddress(value), label + ' is not an address (0x and 40 hex characters).');
+    need(!C.sameAddress(value, C.ZERO), label + ' cannot be the zero address.');
     return value.toLowerCase();
   }
 
@@ -679,6 +676,7 @@
       plan(values, s) {
         const current = s.stocks.find((x) => x.current);
         const goal = token ? stockByToken(s, token) : null;
+        need(!token || goal, 'That stock is no longer listed here. Close this and pick again.');
         const unit = s.usdc.symbol;
         const body = [];
         let cash = s.vault.idle;
@@ -750,6 +748,7 @@
       plan(values, s) {
         const bps = amountFrom(values.percent, 2, 'Slippage');
         need(bps <= s.vault.slippageCapBps, 'The vault allows at most ' + fmtPercent(s.vault.slippageCapBps) + '.');
+        need(bps !== s.vault.maxSlippageBps, ''); // nothing to change yet
         return {
           body: ['Every buy and sell has to fill within this distance of the feed price, or it is undone.'],
           steps: [C.step('Set max slippage to ' + fmtPercent(bps), s.vault.address, 'setMaxSlippageBps(uint256)', [bps])],
@@ -760,20 +759,25 @@
 
   function actMaxAge() {
     const s0 = state.snap;
+    // Hours to 4 places cannot say every number of seconds, so the field starts rounded up
+    // and an untouched field means "as it is", not the rounded figure.
+    const shown = plain((s0.vault.maxPriceAge * 10000n + 3599n) / 3600n, 4);
     return {
       title: 'Change max price age',
       fields: [
         {
           name: 'hours',
           label: 'Max price age',
-          value: plain((s0.vault.maxPriceAge * 10000n) / 3600n, 4),
+          value: shown,
           suffix: 'hours',
           hint: 'Mock feeds only move when someone sets them, so a short limit means refreshing prices more often.',
         },
       ],
       plan(values, s) {
-        const seconds = (amountFrom(values.hours, 4, 'Hours') * 3600n) / 10000n;
+        const typed = String(values.hours).trim();
+        const seconds = typed === shown ? s0.vault.maxPriceAge : (amountFrom(typed, 4, 'Hours') * 3600n) / 10000n;
         need(seconds > 0n, 'The limit has to be more than zero.');
+        need(seconds !== s.vault.maxPriceAge, ''); // nothing to change yet
         return {
           body: ['A feed price older than this blocks deposits, redemptions and switches.'],
           steps: [C.step('Set max price age to ' + C.formatDuration(seconds), s.vault.address, 'setMaxPriceAge(uint256)', [seconds])],
@@ -812,7 +816,7 @@
           { to: state.cfg.vault, data: C.encodeCall('feedOf(address)', [token]) },
           'latest',
         ]);
-        return C.sameAddress(C.decodeAddress(reply), feed) ? 'The vault already allows this stock with this feed. It is listed on this page now.' : null;
+        return C.isAddress(feed) && !C.sameAddress(feed, C.ZERO) && C.sameAddress(C.decodeAddress(reply), feed) ? 'The vault already allows this stock with this feed. It is listed on this page now.' : null;
       },
     };
   }
@@ -837,7 +841,6 @@
       fields: [{ name: 'to', label: 'New manager address', value: '', placeholder: '0x…' }],
       plan(values, s) {
         const to = addressFrom(values.to, 'New manager');
-        need(!C.sameAddress(to, C.ZERO), 'The zero address cannot accept the role.');
         return {
           body: [
             'This is the first of two steps. Nothing changes until the new address accepts; until then the current manager stays in charge.',
@@ -947,7 +950,21 @@
 
   // --------------------------------------------------------------- dialog
 
-  const dialog = { action: null, plan: null, commands: [], running: false, finished: false, checkSeq: 0, timer: null, statusNodes: [] };
+  const dialog = {
+    action: null,
+    plan: null,
+    planAccount: null, // the account the plan was worked out for
+    note: '', // why the last attempt stopped, kept on screen while the plan is rebuilt
+    commands: [],
+    running: false,
+    finished: false,
+    checkSeq: 0,
+    timer: null,
+    statusNodes: [],
+  };
+
+  const terminalMode = () => state.signer === 'none';
+  const dialogIdle = () => $('action').open && !dialog.running && !dialog.finished;
 
   function fieldValues() {
     const values = {};
@@ -970,15 +987,20 @@
     }
     dialog.action = action;
     dialog.finished = false;
+    dialog.note = '';
     $('action-title').textContent = action.title;
     $('action-fields').replaceChildren(
       ...action.fields.map((field) => {
         const input = el('input', { type: 'text', name: field.name, value: field.value, placeholder: field.placeholder, spellcheck: 'false', autocomplete: 'off', inputmode: field.suffix ? 'decimal' : null });
-        input.addEventListener('input', () => recompute(true));
+        input.addEventListener('input', () => {
+          dialog.note = '';
+          recompute(true);
+        });
         const max = field.max && el('button', { class: 'btn small', type: 'button', text: 'Max' });
         if (max) {
           max.addEventListener('click', () => {
             input.value = field.max();
+            dialog.note = '';
             recompute(false);
           });
         }
@@ -1004,15 +1026,17 @@
   function recompute(debounce) {
     const send = $('action-send');
     const account = currentAccount();
+    const note = dialog.note ? dialog.note + ' ' : '';
     clearTimeout(dialog.timer);
     dialog.checkSeq++;
+    dialog.planAccount = account;
     try {
       dialog.plan = dialog.action.plan(fieldValues(), state.snap, account);
     } catch (error) {
       dialog.plan = null;
       $('action-body').replaceChildren();
       $('action-steps').replaceChildren();
-      setCheck(error instanceof InputError ? error.message : explain(error), 'bad');
+      setCheck(note + (error instanceof InputError ? error.message : explain(error)), 'bad');
       renderDialogButtons();
       return;
     }
@@ -1033,20 +1057,20 @@
         return el(
           'li',
           null,
-          // One step is already named by the dialog's title; only a list of several needs labels.
-          el(
-            'div',
-            { class: 'step-head' },
-            plan.steps.length > 1 ? el('span', { class: 'label', text: tx.label }) : el('span', { class: 'label aside', text: 'The same from a terminal' }),
-            status,
-          ),
+          // The label spells out the value as the page understood it ("Set max slippage to 0.5%").
+          el('div', { class: 'step-head' }, el('span', { class: 'label', text: tx.label }), status),
           el('div', { class: 'cmd' }, el('code', { text: command }), copy),
         );
       }),
     );
     renderDialogButtons();
     send.disabled = true; // until the dry run answers
-    setCheck('Checking with the chain…');
+    if (!account) {
+      // "Browser wallet" chosen but not connected: there is nobody to dry-run as.
+      setCheck(note + 'Connect the wallet first, with the button in the top bar.', 'bad');
+      return;
+    }
+    setCheck(note + 'Checking with the chain…', note ? 'bad' : '');
     const seq = dialog.checkSeq;
     dialog.timer = setTimeout(async () => {
       if (dialog.action.settled) {
@@ -1071,14 +1095,12 @@
       if (seq !== dialog.checkSeq || dialog.running) return;
       const many = plan.steps.length > 1;
       if (result.ok) {
-        const who = canSend() ? '' : ' if sent from ' + C.shortAddress(account);
-        setCheck((many ? 'The first step would go through' : 'This would go through') + who + '.', 'good');
+        const who = terminalMode() ? ' if sent from ' + C.shortAddress(account) : '';
+        const next = terminalMode() ? ' Run the command' + (many ? 's' : '') + ' above in a terminal, then press Refresh.' : '';
+        setCheck(note + (many ? 'The first step would go through' : 'This would go through') + who + '.' + next, note ? 'bad' : 'good');
         send.disabled = false;
       } else {
-        setCheck('This would fail: ' + explain(result.error), 'bad');
-      }
-      if (result.ok && !canSend()) {
-        $('action-check').append(' Run the command' + (many ? 's' : '') + ' above in a terminal, then press Refresh.');
+        setCheck(note + 'This would fail: ' + explain(result.error), 'bad');
       }
     }, debounce ? 300 : 0);
   }
@@ -1089,13 +1111,15 @@
     const steps = dialog.plan ? dialog.plan.steps.length : 0;
     send.hidden = !canSend() || dialog.finished;
     // With no signer the dialog is a list of commands: offer them in one piece, and the name they sign with.
-    $('action-copy-all').hidden = canSend() || dialog.finished || steps < 2;
-    $('action-keystore-row').hidden = canSend() || dialog.finished || steps === 0;
+    $('action-copy-all').hidden = !terminalMode() || dialog.finished || steps < 2;
+    $('action-keystore-row').hidden = !terminalMode() || dialog.finished || steps === 0;
     if (document.activeElement !== $('action-keystore')) $('action-keystore').value = keystoreName();
     send.textContent = steps > 1 ? 'Send ' + steps + ' transactions' : 'Send';
     send.disabled = !dialog.plan || dialog.running;
     cancel.textContent = dialog.finished || !canSend() ? 'Close' : 'Cancel';
     for (const input of $('action-fields').querySelectorAll('input, button')) input.disabled = dialog.running || dialog.finished;
+    // While transactions are going out, the network, the signer and the connection stay as they are.
+    for (const id of ['network', 'signer', 'set-save']) $(id).disabled = dialog.running;
   }
 
   function setStepStatus(index, text, kind) {
@@ -1110,43 +1134,64 @@
     const plan = dialog.plan;
     const action = dialog.action;
     const account = currentAccount();
-    if (!plan || dialog.running || !canSend()) return;
+    if (!plan || dialog.running || dialog.finished || !canSend()) return;
     // The page only ever sends to the test networks it lists.
     if (!Object.hasOwn(C.NETWORKS, String(state.net.chainId)) || !state.snap || state.snap.chainId !== state.net.chainId) return;
+    // The plan (and its dry run) was made for one account. If another is selected now, work it out again first.
+    if (!C.sameAddress(account, dialog.planAccount)) {
+      dialog.note = 'The account changed, so this was worked out again.';
+      recompute(false);
+      return;
+    }
 
     const values = fieldValues();
+    // Everything below uses the connection as it is now, even if the dialog is closed meanwhile.
+    const client = state.client;
+    const net = state.net;
+    const viaWallet = state.signer === 'wallet';
+    const transport = signerTransport();
     dialog.running = true;
     dialog.checkSeq++;
+    dialog.note = '';
     renderDialogButtons();
     setCheck('');
     let allDone = true;
+    let unconfirmed = false;
 
     for (let i = 0; i < plan.steps.length; i++) {
       const tx = plan.steps[i];
       let entry = null;
       try {
         setStepStatus(i, 'Checking');
-        if (state.signer === 'wallet') await ensureWalletReady(account);
-        const check = await C.simulate(state.client, account, tx);
+        if (state.client !== client || state.net !== net) throw new Error('The connection changed. Nothing more was sent.');
+        if (viaWallet) await ensureWalletReady(account);
+        const check = await C.simulate(client, account, tx);
         if (!check.ok) throw check.error;
-        setStepStatus(i, state.signer === 'wallet' ? 'Confirm in the wallet' : 'Sending', 'warn');
-        const hash = await C.sendTransaction(signerTransport(), state.client, account, tx);
+        setStepStatus(i, viaWallet ? 'Confirm in the wallet' : 'Sending', 'warn');
+        const hash = await C.sendTransaction(transport, client, account, tx);
         entry = logEntry(tx.label);
         entry.hash = hash;
         setStepStatus(i, 'Waiting for the chain', 'warn');
         renderActivity();
-        const result = await C.waitForReceipt(state.client, hash);
+        const result = await C.waitForReceipt(client, hash);
         if (!result.ok) throw new Error('The transaction was included but reverted.');
         entry.status = 'ok';
         setStepStatus(i, 'Done', 'good');
       } catch (error) {
         const reason = explain(error);
         if (!entry) entry = logEntry(tx.label);
-        entry.status = 'failed';
-        entry.reason = reason;
-        setStepStatus(i, 'Failed', 'bad');
-        setCheck(reason, 'bad');
         allDone = false;
+        if (error && error.code === 'UNCONFIRMED') {
+          // Sent, outcome unknown: it may still be included, so it is not offered again.
+          unconfirmed = true;
+          entry.reason = reason;
+          setStepStatus(i, 'Not confirmed', 'warn');
+        } else {
+          entry.status = 'failed';
+          entry.reason = reason;
+          setStepStatus(i, 'Failed', 'bad');
+        }
+        dialog.note = reason;
         break;
       } finally {
         renderActivity();
@@ -1156,14 +1201,18 @@
     if (allDone && action.done) action.done(values);
     await refresh();
     dialog.running = false;
-    dialog.finished = allDone;
+    dialog.finished = allDone || unconfirmed;
     if (allDone) {
+      dialog.note = '';
       setCheck('Done.', 'good');
       renderDialogButtons();
-    } else if ($('action').open) {
-      // Keep the reason on screen; the person can adjust and send again.
+    } else if (unconfirmed) {
+      setCheck(dialog.note, 'bad');
       renderDialogButtons();
-      $('action-send').disabled = false;
+    } else {
+      // Work the plan out again from what the chain says now, so a step that
+      // already went through (an approval, one of several prices) is not sent twice.
+      recompute(false);
     }
   }
 
@@ -1183,6 +1232,7 @@
 
   async function saveConnectionForm() {
     const status = $('set-status');
+    if (dialog.running) return;
     const rpc = $('set-rpc').value.trim();
     const vault = $('set-vault').value.trim();
     const keystore = $('set-keystore').value.trim();
@@ -1197,12 +1247,32 @@
     status.textContent = 'Saved.';
   }
 
+  /** (Re)loads everything for the chosen network. A later call overtakes an earlier one still in flight. */
   async function start() {
-    await resolveConfig();
+    const seq = ++state.startSeq;
+    state.readSeq++; // whatever is being read belongs to the previous configuration
+    const net = state.net;
+    let config;
+    try {
+      config = await resolveConfig(net);
+    } catch (error) {
+      if (seq !== state.startSeq) return;
+      state.snap = null;
+      state.error = error;
+      render();
+      return;
+    }
+    if (seq !== state.startSeq) return;
+    state.cfg = config;
+    state.client = C.createClient(config.rpcUrl);
+    state.snap = null;
+    state.error = null;
+    for (const part of Object.keys(shown)) delete shown[part];
+
     await detectSigners();
+    if (seq !== state.startSeq) return;
     fillConnectionForm();
     render();
-    const config = state.cfg;
     const found = config.vault ? C.discoverStocks(state.client, config.vault) : Promise.resolve([]);
     await refresh();
     // Stocks allowed outside this page (or a vault typed in by hand) show up where the node can search its logs.
@@ -1229,6 +1299,7 @@
       save('signer:' + state.net.chainId, state.signer);
       renderSignerSelect();
       await refresh();
+      if (dialogIdle()) recompute(false);
     });
 
     $('connect').addEventListener('click', async () => {
@@ -1238,16 +1309,23 @@
         state.error = error;
       }
       await refresh();
+      if (dialogIdle()) recompute(false);
     });
 
     if (window.ethereum && window.ethereum.on) {
       window.ethereum.on('accountsChanged', async (accounts) => {
-        state.walletAccounts = (accounts || []).filter(C.isAddress);
+        state.walletAccounts = (Array.isArray(accounts) ? accounts : []).filter(C.isAddress);
         await refresh();
+        // An open dialog was worked out for the previous account.
+        if (dialogIdle()) recompute(false);
       });
     }
 
-    $('refresh').addEventListener('click', refresh);
+    $('refresh').addEventListener('click', async () => {
+      // A local node started after the page was opened: look for its accounts again.
+      if (state.net.nodeAccounts && !state.nodeAccounts.length && !dialog.running) await detectSigners();
+      await refresh();
+    });
     $('allow-stock').addEventListener('click', () => openAction(actAllow(null, null)));
     $('faucet').addEventListener('click', () => openAction(actFaucet()));
     $('deposit').addEventListener('click', () => openAction(actDeposit()));

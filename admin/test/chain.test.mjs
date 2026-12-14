@@ -104,6 +104,9 @@ test('parseUnits and formatUnits', () => {
   assert.throws(() => chain.parseUnits('-5', 6), /Enter a number/);
   assert.throws(() => chain.parseUnits('', 6), /Enter a number/);
   assert.throws(() => chain.parseUnits('1e9', 6), /Enter a number/);
+  // a decimal comma is refused, not read as ten times the amount
+  for (const text of ['0,5', '250,50', '1,5', '1,23', ',5', '1,2345']) assert.throws(() => chain.parseUnits(text, 6), /Use a dot for decimals/, text);
+  assert.equal(chain.parseUnits('1,234,567', 0), 1234567n);
 
   assert.equal(chain.formatUnits(1234500000n, 6), '1,234.5');
   assert.equal(chain.formatUnits(1234500000n, 6, { minFraction: 2 }), '1,234.50');
@@ -122,6 +125,8 @@ test('formatDuration', () => {
   assert.equal(chain.formatDuration(3600), '1h');
   assert.equal(chain.formatDuration(93784), '1d 2h');
   assert.equal(chain.formatDuration(86400 * 6 + 120), '6d 2m');
+  assert.equal(chain.formatDuration(90), '1m 30s');
+  assert.equal(chain.formatDuration(3599), '59m 59s');
 });
 
 test('stock and USDC conversions match the vault', () => {
@@ -160,6 +165,45 @@ test('explainError reads custom errors', () => {
   assert.equal(chain.explainError({ code: 4001, message: 'User rejected' }), 'Rejected in the wallet.');
   assert.equal(chain.explainError({ data: '0xdeadbeef' }), 'The transaction would revert (0xdeadbeef).');
   assert.equal(chain.explainError(new Error('boom')), 'boom');
+  // revert data cut short, or nothing sensible at all: still a sentence, never a throw
+  assert.equal(chain.explainError({ data: stale.slice(0, 10) }), 'The transaction would revert.');
+  for (const odd of [null, undefined, 'text', 7, {}, { data: 12 }, { data: { data: {} } }, { data: stale.slice(0, 30) }]) assert.equal(typeof chain.explainError(odd), 'string');
+});
+
+test('decodeString refuses replies that do not add up', () => {
+  const word = (n) => n.toString(16).padStart(64, '0');
+  const text = (value) => Buffer.from(value, 'utf8').toString('hex').padEnd(Math.ceil(value.length / 32) * 64, '0');
+  assert.equal(chain.decodeString('0x' + word(32) + word(5) + text('mAAPL')), 'mAAPL');
+  assert.throws(() => chain.decodeString('0x' + word(32) + word(500) + text('mAAPL')), /Unexpected reply/);
+  assert.throws(() => chain.decodeString('0x' + word(3200) + word(5) + text('mAAPL')), /Unexpected reply/);
+  assert.throws(() => chain.decodeString('0x' + word(2n ** 255n) + word(5) + text('mAAPL')), /Unexpected reply/);
+  // a very long name is cut, not put on the page whole
+  const long = 'a'.repeat(1000);
+  assert.equal(chain.decodeString('0x' + word(32) + word(1000) + text(long)).length, 256);
+});
+
+test('broadcast files of any shape are read without throwing', () => {
+  for (const junk of [null, 7, 'text', [], {}, { transactions: 'no' }, { transactions: [null, 3, 'x', {}, { arguments: 'no' }, { function: 'allowStock(address,address)', arguments: null }] }]) {
+    assert.equal(chain.parseBroadcast(junk), null);
+    assert.deepEqual(chain.parseAllowedStocks(junk, '0x' + '11'.repeat(20)), []);
+  }
+  assert.deepEqual(chain.mergeStocks('no', null, [null, { token: 'x' }, { token: '0x' + '00'.repeat(20), feed: '0x' + '22'.repeat(20) }]), []);
+});
+
+test('waitForReceipt keeps asking through failed polls and says when it does not know', async () => {
+  let asked = 0;
+  const flaky = {
+    async request() {
+      asked++;
+      if (asked < 3) throw new Error('network down');
+      return asked < 4 ? null : { status: '0x1', blockNumber: '0x5' };
+    },
+  };
+  assert.equal((await chain.waitForReceipt(flaky, '0xabc', { intervalMs: 1 })).ok, true);
+  assert.equal(asked, 4);
+
+  const silent = { request: async () => null };
+  await assert.rejects(chain.waitForReceipt(silent, '0xabc', { intervalMs: 1, timeoutMs: 20 }), (error) => error.code === 'UNCONFIRMED');
 });
 
 test('parseBroadcast finds the Base Sepolia deployment the page falls back to', () => {

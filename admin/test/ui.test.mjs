@@ -45,7 +45,8 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
   const site = await serve(repo);
   const page = await launch(chrome);
   t.after(async () => {
-    await page.close();
+    // whatever happens to the browser, the server must go or the run never ends
+    await page.close().catch(() => {});
     site.close();
     await client.request('evm_revert', [snapshot]);
   });
@@ -195,7 +196,14 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
     await page.fill('#action-fields input[name=percent]', '9');
     await waitCheck(/The vault allows at most 5%/);
     assert.equal((await sendButton()).disabled, true);
+    // a decimal comma is not read as a bigger number
+    await page.fill('#action-fields input[name=percent]', '0,5');
+    await waitCheck(/use a dot for decimals/i);
+    assert.equal((await sendButton()).disabled, true);
     await page.fill('#action-fields input[name=percent]', '1');
+    await waitCheck(/would go through/);
+    // the step says the value as the page read it
+    assert.match(await page.text('#action-steps'), /Set max slippage to 1%/);
     await send();
     await waitText('#rules', /Max slippage\s+1%/);
 
@@ -206,6 +214,13 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
     await page.fill('#action-fields input[name=hours]', '48');
     await send();
     await waitText('#rules', /Max price age\s+2d/);
+
+    // the value it already has: nothing to send
+    await page.click('Change', '#rules .row:nth-child(2)');
+    assert.equal(await page.evaluate(`document.querySelector('#action-fields input').value`), '48');
+    assert.equal((await sendButton()).disabled, true);
+    assert.equal(await page.evaluate(`document.getElementById('action-steps').childElementCount`), 0);
+    await page.click('Cancel', '#action');
   });
 
   await t.test('removes a stock and allows it again', async () => {
@@ -239,7 +254,12 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
     await page.click('Allow a stock');
     await page.fill('#action-fields input[name=token]', 'not an address');
     await waitCheck(/Stock token is not an address/);
+    await page.fill('#action-fields input[name=token]', '0x' + '00'.repeat(20));
+    await waitCheck(/Stock token cannot be the zero address/);
     await page.fill('#action-fields input[name=token]', token);
+    await page.fill('#action-fields input[name=feed]', '0x' + '00'.repeat(20));
+    await waitCheck(/Price feed cannot be the zero address/);
+    assert.equal((await sendButton()).disabled, true);
     await page.fill('#action-fields input[name=feed]', feed);
     await send();
 
@@ -271,6 +291,13 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
     await waitCheck(/This would fail: 0x7099…79c8 is not the owner of this contract\./);
     assert.deepEqual(await sendButton(), { hidden: false, disabled: true, text: 'Send' });
     await picture('not-manager');
+    // another account while the dialog is open: it is worked out again for that account
+    await chooseSigner('node:' + manager.toLowerCase());
+    await waitCheck(/^This would go through\.$/);
+    assert.equal((await sendButton()).disabled, false);
+    await chooseSigner('node:' + stranger.toLowerCase());
+    await waitCheck(/is not the owner of this contract/);
+    assert.equal((await sendButton()).disabled, true);
     await page.click('Cancel', '#action');
   });
 
@@ -399,6 +426,14 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
 
     assert.equal(await page.evaluate(`document.getElementById('signer').value`), 'wallet');
     assert.equal(await page.evaluate(`document.getElementById('connect').hidden`), false);
+
+    // not connected yet: no dry run as nobody, no terminal extras
+    await clickInRow('mAAPL', 'Switch here');
+    await waitCheck(/^Connect the wallet first/);
+    assert.equal((await sendButton()).hidden, true);
+    assert.equal(await page.evaluate(`document.getElementById('action-keystore-row').hidden`), true);
+    await page.click('Close', '#action');
+
     await page.click('Connect wallet');
     await waitText('#account', /0xf39f…2266[\s\S]*MANAGER/i);
     assert.equal(await page.evaluate(`document.getElementById('connect').hidden`), true);
@@ -408,8 +443,11 @@ test('the admin page, in a browser', { skip: skip || false, timeout: 180000 }, a
     await clickInRow('mAAPL', 'Switch here');
     await waitCheck(/would go through/);
     await page.click('Send', '#action');
-    await waitCheck(/^Rejected in the wallet\.$/);
+    // the reason stays on screen while the plan is worked out again
+    await waitCheck(/^Rejected in the wallet\. This would go through\.$/);
     assert.match(await page.text('#activity'), /FAILED\s+Rejected in the wallet\./i);
+    // nothing can be changed under a running or finished send, but now it is idle again
+    assert.equal(await page.evaluate(`document.getElementById('network').disabled`), false);
     assert.equal(await page.evaluate('window.__wallet.chain'), '0x7a69', 'the wallet was moved to anvil before signing');
 
     // same dialog, second try
