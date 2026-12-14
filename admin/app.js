@@ -947,7 +947,7 @@
 
   // --------------------------------------------------------------- dialog
 
-  const dialog = { action: null, plan: null, running: false, finished: false, checkSeq: 0, timer: null, statusNodes: [] };
+  const dialog = { action: null, plan: null, commands: [], running: false, finished: false, checkSeq: 0, timer: null, statusNodes: [] };
 
   function fieldValues() {
     const values = {};
@@ -1021,13 +1021,14 @@
       ...plan.body.map((line) => (typeof line === 'string' ? el('p', { text: line }) : el('p', { class: 'caution', text: line.caution }))),
     );
     const options = { rpcUrl: state.cfg.rpcUrl, account: keystoreName() };
+    dialog.commands = plan.steps.map((tx) => C.castCommand(tx, options));
     dialog.statusNodes = [];
     $('action-steps').replaceChildren(
       ...plan.steps.map((tx) => {
         const status = el('span', { class: 'pill', hidden: true });
         dialog.statusNodes.push(status);
         const command = C.castCommand(tx, options);
-        const copy = el('button', { class: 'btn small', type: 'button', text: 'Copy' });
+        const copy = el('button', { class: 'btn small', type: 'button', text: 'Copy', 'aria-label': 'Copy the command for: ' + tx.label });
         copy.addEventListener('click', () => copyText(command, copy));
         return el(
           'li',
@@ -1076,8 +1077,8 @@
       } else {
         setCheck('This would fail: ' + explain(result.error), 'bad');
       }
-      if (!canSend()) {
-        $('action-check').append(' No signer is selected: copy the command' + (many ? 's' : '') + ', run in a terminal, then press Refresh.');
+      if (result.ok && !canSend()) {
+        $('action-check').append(' Run the command' + (many ? 's' : '') + ' above in a terminal, then press Refresh.');
       }
     }, debounce ? 300 : 0);
   }
@@ -1087,6 +1088,10 @@
     const cancel = $('action-cancel');
     const steps = dialog.plan ? dialog.plan.steps.length : 0;
     send.hidden = !canSend() || dialog.finished;
+    // With no signer the dialog is a list of commands: offer them in one piece, and the name they sign with.
+    $('action-copy-all').hidden = canSend() || dialog.finished || steps < 2;
+    $('action-keystore-row').hidden = canSend() || dialog.finished || steps === 0;
+    if (document.activeElement !== $('action-keystore')) $('action-keystore').value = keystoreName();
     send.textContent = steps > 1 ? 'Send ' + steps + ' transactions' : 'Send';
     send.disabled = !dialog.plan || dialog.running;
     cancel.textContent = dialog.finished || !canSend() ? 'Close' : 'Cancel';
@@ -1250,6 +1255,14 @@
     $('set-save').addEventListener('click', saveConnectionForm);
 
     $('action-send').addEventListener('click', runAction);
+    $('action-copy-all').addEventListener('click', (event) => copyText(dialog.commands.join(' && \\\n'), event.target));
+    $('action-keystore').addEventListener('input', (event) => {
+      const name = event.target.value.trim();
+      if (!validKeystoreName(name)) return; // keep the last good name until this one is usable
+      save('keystore', name);
+      $('set-keystore').value = name;
+      recompute(true);
+    });
     $('action-cancel').addEventListener('click', () => $('action').close());
     // Enter in a field sends, the same as the button.
     $('action').querySelector('form').addEventListener('submit', (event) => {

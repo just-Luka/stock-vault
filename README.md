@@ -215,9 +215,10 @@ Whatever the choice, the page first asks the chain whether the transaction
 would go through, and says why if not (stale price, not the manager, above
 the slippage cap, and so on). Nothing is sent when that check fails.
 
-The keystore name used in the printed commands (`testnet-deployer` by
-default), the RPC URL and the vault address can be changed under
-**Connection** at the bottom of the page.
+The keystore name used in the printed commands is `testnet-deployer` until
+you change it, either in the dialog that shows a command or under
+**Connection** at the bottom of the page. The RPC URL and the vault address
+can be changed there too. These settings stay in the browser.
 
 ### Try it on a local chain
 

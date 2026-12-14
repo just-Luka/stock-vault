@@ -175,6 +175,9 @@
   details.card > summary { padding: 14px 18px; cursor: pointer; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
   details.card[open] > summary { padding-bottom: 4px; }
   .field { display: grid; gap: 4px; margin-top: 12px; }
+  dialog .field { margin-top: 0; }
+  #action-fields { display: grid; gap: 12px; }
+  #action-fields:empty, #action-body:empty, #action-steps:empty { display: none; }
   .field > span { font-size: 13px; font-weight: 550; }
   .field input { width: 100%; font-family: var(--mono); font-size: 13px; }
   .field .hint { font-size: 12.5px; color: var(--muted); }
@@ -319,9 +322,14 @@
     <div id="action-body"></div>
     <div id="action-fields"></div>
     <ol id="action-steps"></ol>
+    <label class="field" id="action-keystore-row" hidden><span>Foundry keystore account</span>
+      <input type="text" id="action-keystore" spellcheck="false" autocomplete="off">
+      <span class="hint">The name the commands above sign with, as in <code>cast wallet list</code>.</span>
+    </label>
     <p id="action-check" role="status"></p>
     <footer>
       <button class="btn" id="action-cancel" type="button">Cancel</button>
+      <button class="btn" id="action-copy-all" type="button" hidden>Copy all commands</button>
       <button class="btn primary" id="action-send" type="button">Send</button>
     </footer>
   </form>
