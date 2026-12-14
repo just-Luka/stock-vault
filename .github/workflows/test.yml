@@ -33,3 +33,6 @@ jobs:
 
       - name: Run Forge tests
         run: forge test -vvv
+
+      - name: Run admin page tests
+        run: sh admin/test/run.sh
