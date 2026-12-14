@@ -43,7 +43,11 @@ export function serve(root, folders = ['admin', 'broadcast']) {
   });
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
-      resolve({ url: 'http://127.0.0.1:' + server.address().port, close: () => server.close() });
+      resolve({ url: 'http://127.0.0.1:' + server.address().port, close: () => {
+          server.close();
+          server.closeAllConnections();
+        },
+      });
     });
   });
 }
@@ -185,7 +189,10 @@ export async function launch(chromePath, { width = 1180, height = 1500 } = {}) {
       } catch {}
       child.kill();
       await new Promise((resolve) => child.once('exit', resolve));
-      rmSync(profile, { recursive: true, force: true });
+      // Chrome's helper processes can still be writing to the profile for a moment.
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {}
     },
   };
   return page;
