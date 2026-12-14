@@ -12,6 +12,15 @@ remappings = [
     "forge-std/=lib/forge-std/src/",
 ]
 
+# Kept modest so CI and a laptop finish in seconds.
+[fuzz]
+runs = 256
+
+[invariant]
+runs = 64
+depth = 50
+fail_on_revert = false
+
 [rpc_endpoints]
 base_sepolia = "${BASE_SEPOLIA_RPC_URL}"
 sepolia = "${SEPOLIA_RPC_URL}"
