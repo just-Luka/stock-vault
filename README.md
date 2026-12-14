@@ -18,6 +18,8 @@ to a mainnet or use with real money.
 | `src/mocks/MockPriceFeed.sol` | Price feed with the Chainlink interface; the owner sets the price by hand |
 | `src/mocks/MockStockExchange.sol` | Stand-in for a DEX: swaps at the feed price with unlimited liquidity |
 | `script/Deploy.s.sol` | Deploys everything, with mAAPL, mTSLA and mNVDA, starting in mAAPL |
+| `script/AddStock.s.sol` | Adds one more mock stock to a deployment |
+| `admin/` | A page for the manager: see the pool, switch stock, set prices, change the rules |
 
 ## How the vault behaves
 
@@ -34,7 +36,8 @@ to a mainnet or use with real money.
   (default 0.5%, capped at 5%).
 
 Left out on purpose: fees, timelock / multisig on the manager, market-hours
-rules, and a frontend.
+rules, and a frontend for investors (there is an [admin page](#admin-page) for
+the manager).
 
 ## Run it
 
@@ -42,6 +45,12 @@ rules, and a frontend.
 forge build
 forge test
 ```
+
+`forge test` runs the unit tests, the fuzz tests (`test/StockVault.fuzz.t.sol`),
+the invariant tests (`test/invariant/`) and the end-to-end test. The fuzz and
+invariant settings in `foundry.toml` are kept small so a run takes a few
+seconds; raise them for a longer search, for example
+`FOUNDRY_FUZZ_RUNS=20000 forge test --match-contract Fuzz`.
 
 ### End-to-end test
 
@@ -96,7 +105,7 @@ export BASE_SEPOLIA_RPC_URL=https://sepolia.base.org   # public, rate-limited
 forge script script/Deploy.s.sol --rpc-url base_sepolia --account testnet-deployer --broadcast
 ```
 
-Deployed contracts can be viewed at https://sepolia.basescan.org.
+Deployed contracts can be viewed at https://base-sepolia.blockscout.com.
 
 #### Current deployment (Base Sepolia, 8 December 2026)
 
@@ -146,3 +155,98 @@ cast send $VAULT "redeem(uint256,address,address)" $SHARES $ME $ME
 ```
 
 (Add `--rpc-url` and `--account` / `--private-key` to each command.)
+
+## Admin page
+
+`admin/index.html` is a small page for the manager. It shows the share price,
+the pool and every stock, and has a button for each thing the manager can do:
+
+- switch the pool to another stock, or park it in USDC
+- set a mock price, or refresh all prices when they have gone stale
+- change the slippage and price-age limits
+- allow or remove a stock
+- hand the manager role to another address
+- as a test investor: get mock USDC, deposit, redeem
+
+It is plain HTML and JavaScript with no dependencies and nothing to build or
+install. It only knows Base Sepolia and a local anvil chain.
+
+### Open it
+
+```sh
+open admin/index.html
+```
+
+That is enough for Base Sepolia: the addresses of the current deployment are
+built into the page. To use a local chain, or to have the page read
+`broadcast/` itself, serve the repository and open it over http:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1
+# then open http://127.0.0.1:8000/admin/
+```
+
+### Signing
+
+Choose how to sign with **Sign with** in the top bar.
+
+| Choice | What happens |
+|---|---|
+| Terminal (cast commands) | Each action shows the `cast send` command for it. Copy it, run it with the Foundry keystore, press Refresh. No key goes near the browser. |
+| Browser wallet | Shown when a wallet extension is installed. The page sends through it and moves it to the right network first. |
+| anvil #0 ... #9 | Local chain only. anvil signs for its own test accounts, so every button works with no wallet. |
+
+Whatever the choice, the page first asks the chain whether the transaction
+would go through, and says why if not (stale price, not the manager, above
+the slippage cap, and so on). Nothing is sent when that check fails.
+
+The keystore name used in the printed commands (`testnet-deployer` by
+default), the RPC URL and the vault address can be changed under
+**Connection** at the bottom of the page.
+
+### Try it on a local chain
+
+```sh
+anvil                                             # terminal 1
+forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 \
+  --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --broadcast
+python3 -m http.server 8000 --bind 127.0.0.1      # terminal 2
+```
+
+Open http://127.0.0.1:8000/admin/ and pick **Local anvil**. The sender above
+is anvil's first test account, which becomes the manager.
+
+### Add a stock
+
+A new mock stock needs a token, a price feed and an exchange listing before
+the vault can allow it. `script/AddStock.s.sol` does all of it; run it with
+the manager wallet:
+
+```sh
+forge script script/AddStock.s.sol \
+  --sig "run(string,string,int256)" "Mock Microsoft" mMSFT 45000000000 \
+  --rpc-url https://sepolia.base.org --account testnet-deployer --broadcast
+```
+
+The price has 8 decimals, so `45000000000` is $450. The new stock shows up on
+the admin page when it is served over http. When the page is opened straight
+from disk, use **Allow a stock** and paste the two addresses the script
+prints; nothing is sent if the stock is already allowed.
+
+### Tests for the page
+
+```sh
+sh admin/test/run.sh
+```
+
+This starts a throwaway anvil on port 8546, deploys the prototype to it and
+runs the Node tests in `admin/test/` (Node 22 or newer, no packages). Where
+Chrome is installed it also opens the page headless and clicks through a
+deposit, a price change, a switch, the rules, the allowlist and a redemption,
+with each of the three ways of signing.
+
+To also read the real deployment through the page's code:
+
+```sh
+BASE_SEPOLIA_RPC_URL=https://sepolia.base.org node --test admin/test/chain.test.mjs
+```

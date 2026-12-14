@@ -26,10 +26,12 @@ money, and nothing here should move it in that direction without being asked.
 
 ```sh
 forge build
-forge test          # unit tests (test/StockVault.t.sol) and the end-to-end test
+forge test          # unit, fuzz and invariant tests, the AddStock script test and the end-to-end test
 forge test --match-contract E2E -vv --fork-url https://sepolia.base.org
                     # the same end-to-end story against the live deployment (fork, read-only)
 forge fmt
+sh admin/test/run.sh
+                    # admin page tests on a throwaway anvil (port 8546); the browser part needs Chrome
 ```
 
 Deploy commands are in the README. Deploys need the owner's keystore
@@ -50,12 +52,48 @@ password, so prepare the command and let them run it.
 - Commits are small and logical, with short plain messages saying what was
   added.
 
+## Admin page (`admin/`)
+
+- Plain HTML and JavaScript: no packages, no bundler, no build. It has to
+  keep working when `index.html` is opened straight from disk, so scripts are
+  classic `<script>` files, not ES modules.
+- `chain.js` talks to the chain and has no DOM code; it also loads in Node,
+  which is how `admin/test/chain.test.mjs` tests it. `app.js` is the page.
+- Function selectors in `chain.js` are written out by hand. A test checks
+  each against `cast sig`; add new ones to the table and the test covers them.
+- Text from the chain, from `broadcast/` and from saved settings goes onto
+  the page with `textContent` only. `ui.test.mjs` deploys a token with markup
+  in its name to check this.
+- The page finds the vault in `broadcast/Deploy.s.sol/<chain id>/` when
+  served over http. Opened from disk it uses the Base Sepolia addresses in
+  `NETWORKS` in `chain.js`. After a redeploy, update those too; a test fails
+  until they match `broadcast/`.
+- The vault has no list of its allowed stocks on chain. The page knows them
+  from `broadcast/`, from what it allowed itself (browser storage), and from
+  the event log where the node allows the search (anvil does, the public
+  Base Sepolia RPC does not).
+- Reads go through Multicall3 where it is deployed (Base Sepolia), because
+  the public RPC rate-limits batches; on anvil they fall back to a JSON-RPC
+  batch. Both paths are tested.
+- It lists Base Sepolia and local anvil only, and refuses to send anywhere
+  else. Do not add a mainnet.
+
 ## Untested or unfinished
 
 - Left out on purpose: fees, timelock / multisig on the manager,
-  market-hours rules, a frontend.
-- Not audited. No fuzz or invariant tests, no fork tests against a real DEX
-  or real Chainlink feeds.
+  market-hours rules, a frontend for investors (the admin page is for the
+  manager).
+- Not audited. No fork tests against a real DEX or real Chainlink feeds.
+- Fuzz and invariant tests run with small settings (256 fuzz runs, 64 x 50
+  invariant calls) so CI stays fast. They never send tokens straight to the
+  vault during invariant runs; donations are only covered by one fuzz test.
+- Known behaviour, kept and pinned by tests in `test/StockVault.fuzz.t.sol`
+  rather than changed: `switchStock` does not read any price when the pool
+  has nothing to trade, so it works on an empty vault even with stale feeds;
+  `sharePrice()` is not a price while no shares exist (one unit of rounding
+  dust reads as 2.0), so the admin page shows a dash then.
+- The admin page's browser-wallet path is tested with a stand-in wallet in
+  headless Chrome, not with a real wallet extension.
 - The mock exchange has unlimited liquidity, so slippage and partial fills
   are only exercised through the mock.
 - Mock feeds go stale after `maxPriceAge` (1 day); the deployed vault blocks
