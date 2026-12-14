@@ -29,6 +29,8 @@ forge build
 forge test          # unit, fuzz and invariant tests, the AddStock script test and the end-to-end test
 forge test --match-contract E2E -vv --fork-url https://sepolia.base.org
                     # the same end-to-end story against the live deployment (fork, read-only)
+forge test --match-contract ChainlinkFork -vv --fork-url https://sepolia.base.org
+                    # the vault against a real Chainlink feed (fork, read-only)
 forge fmt
 sh admin/test/run.sh
                     # admin page tests on a throwaway anvil (port 8546); the browser part needs Chrome
@@ -83,7 +85,11 @@ password, so prepare the command and let them run it.
 - Left out on purpose: fees, timelock / multisig on the manager,
   market-hours rules, a frontend for investors (the admin page is for the
   manager).
-- Not audited. No fork tests against a real DEX or real Chainlink feeds.
+- Not audited. No fork tests against a real DEX.
+- `test/ChainlinkFork.t.sol` uses the real Chainlink ETH / USD feed on Base
+  Sepolia as a stand-in, since there are no stock feeds on that testnet. It
+  needs `--fork-url` and is skipped otherwise, so CI does not run it. Real
+  stock feeds, which only update in market hours, are untested.
 - Fuzz and invariant tests run with small settings (256 fuzz runs, 64 x 50
   invariant calls) so CI stays fast. They never send tokens straight to the
   vault during invariant runs; donations are only covered by one fuzz test.

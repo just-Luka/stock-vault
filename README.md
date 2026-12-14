@@ -82,6 +82,21 @@ AAPL and redeems. Every step is checked in a simulation first, and nothing is
 sent if a check fails. It ends with prices back at their deploy values and the
 pool in mAAPL. The transactions show up on the vault's Blockscout page.
 
+### Real Chainlink feed
+
+`test/ChainlinkFork.t.sol` runs the vault against a real Chainlink price feed
+on a fork of Base Sepolia. Chainlink has no stock feeds on that testnet, so
+its ETH / USD feed stands in for one. It checks that a real feed fits the
+vault, that the share value follows a new round, and that a feed which stops
+updating blocks the vault (the manager cannot refresh a real feed the way a
+mock one can).
+
+```sh
+forge test --match-contract ChainlinkFork -vv --fork-url https://sepolia.base.org
+```
+
+Without `--fork-url` these tests are skipped.
+
 ### Local chain
 
 ```sh
