@@ -132,11 +132,7 @@ contract StockVault is ERC4626, Ownable2Step, ReentrancyGuard {
     }
 
     /// @dev Take the USDC, mint shares, then put the USDC into the current stock.
-    function _deposit(address caller, address receiver, uint256 assets, uint256 shares)
-        internal
-        override
-        nonReentrant
-    {
+    function _deposit(address caller, address receiver, uint256 assets, uint256 shares) internal override nonReentrant {
         super._deposit(caller, receiver, assets, shares);
         address stock = currentStock;
         if (stock != address(0)) _buy(stock, assets);
