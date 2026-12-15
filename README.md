@@ -1,3 +1,7 @@
+<p align="center">
+  <img src=".github/banner.png" alt="stock-vault: one vault, one stock at a time. A testnet ERC-4626 fund token with a manager admin page" width="100%">
+</p>
+
 # stock-vault
 
 Testnet prototype of a fund token backed by one stock at a time.

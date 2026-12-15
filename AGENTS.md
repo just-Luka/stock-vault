@@ -53,6 +53,9 @@ password, so prepare the command and let them run it.
   ignored.
 - Commits are small and logical, with short plain messages saying what was
   added.
+- `.github/banner.png` is the README banner, made from `.github/banner.html`
+  (how is written at the top of that file). The panel on its right copies
+  what the admin page showed in a test run; keep it true to the page.
 
 ## Admin page (`admin/`)
 
